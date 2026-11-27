@@ -1,0 +1,41 @@
+{
+  "result": "ok",
+  "response": "collection",
+  "data": [
+    {
+      "id": "ch2",
+      "type": "chapter",
+      "attributes": {
+        "volume": "1",
+        "chapter": "2",
+        "title": "O primeiro passo",
+        "translatedLanguage": "pt-br",
+        "externalUrl": null,
+        "publishAt": "2024-03-12T10:00:00+00:00",
+        "readableAt": "2024-03-12T10:00:00+00:00",
+        "pages": 20
+      },
+      "relationships": [
+        {"id": "g1", "type": "scanlation_group", "attributes": {"name": "Grupo Exemplo"}},
+        {"id": "u1", "type": "user"}
+      ]
+    },
+    {
+      "id": "ch1",
+      "type": "chapter",
+      "attributes": {
+        "volume": null,
+        "chapter": "1",
+        "title": null,
+        "translatedLanguage": "pt-br",
+        "externalUrl": "https://mangaplus.shueisha.co.jp/viewer/1000486",
+        "publishAt": "data inválida",
+        "pages": 0
+      },
+      "relationships": []
+    }
+  ],
+  "limit": 2,
+  "offset": 0,
+  "total": 5
+}

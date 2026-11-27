@@ -15,6 +15,14 @@ class Metadata:
     summary: str = ""
 
 
+def fill_missing(found: Metadata, old: Metadata) -> Metadata:
+    """Resultado de uma busca online: campos que a fonte não trouxe mantêm o valor antigo."""
+    found.writer = found.writer or old.writer
+    found.publisher = found.publisher or old.publisher
+    found.summary = found.summary or old.summary
+    return found
+
+
 def _int_or_none(value: str | None) -> int | None:
     try:
         return int(value) if value else None

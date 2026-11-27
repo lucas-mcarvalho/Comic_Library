@@ -70,7 +70,56 @@ def rounded(pixmap: QPixmap, radius: float) -> QPixmap:
     return result
 
 
-class DetailsPage(QWidget):
+class BackdropPage(QWidget):
+    """Página com a capa ampliada e desfocada no topo, desbotando para o fundo."""
+
+    def __init__(self):
+        super().__init__()
+        self.backdrop = QPixmap()
+        self.backdrop_scaled = QPixmap()
+
+    def set_backdrop(self, pixmap: QPixmap | None):
+        # Uma versão minúscula da capa, ampliada depois, vira um fundo desfocado
+        if pixmap is None or pixmap.isNull():
+            self.backdrop = QPixmap()
+        else:
+            self.backdrop = pixmap.scaled(24, 36, Qt.KeepAspectRatioByExpanding, Qt.SmoothTransformation)
+        self._scale_backdrop()
+
+    def _scale_backdrop(self):
+        if self.backdrop.isNull():
+            self.backdrop_scaled = QPixmap()
+        else:
+            size = QSize(self.width(), BACKDROP_HEIGHT)
+            self.backdrop_scaled = self.backdrop.scaled(size, Qt.KeepAspectRatioByExpanding, Qt.SmoothTransformation)
+        self.update()
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        self._scale_backdrop()
+
+    def paintEvent(self, event):
+        painter = QPainter(self)
+        painter.fillRect(self.rect(), QColor(theme.BACKGROUND))
+        if self.backdrop_scaled.isNull():
+            return
+        area = QRect(0, 0, self.width(), BACKDROP_HEIGHT)
+        source = QRect(
+            (self.backdrop_scaled.width() - area.width()) // 2,
+            (self.backdrop_scaled.height() - area.height()) // 3,
+            area.width(),
+            area.height(),
+        )
+        painter.setOpacity(0.35)
+        painter.drawPixmap(area, self.backdrop_scaled, source)
+        painter.setOpacity(1)
+        fade = QLinearGradient(0, 0, 0, BACKDROP_HEIGHT)
+        fade.setColorAt(0, QColor(0, 0, 0, 0))
+        fade.setColorAt(1, QColor(theme.BACKGROUND))
+        painter.fillRect(area, fade)
+
+
+class DetailsPage(BackdropPage):
     back_requested = Signal()
     read_requested = Signal(bool)  # True = recomeçar da primeira página
     lookup_requested = Signal()
@@ -79,8 +128,6 @@ class DetailsPage(QWidget):
 
     def __init__(self):
         super().__init__()
-        self.backdrop = QPixmap()
-        self.backdrop_scaled = QPixmap()
 
         scroll = QScrollArea()
         scroll.setObjectName("detailsScroll")
@@ -283,52 +330,15 @@ class DetailsPage(QWidget):
         if not data or not pixmap.loadFromData(data):
             self.cover.setPixmap(QPixmap())
             self.cover.setText("Carregando capa…")
-            self.backdrop = QPixmap()
-            self._scale_backdrop()
+            self.set_backdrop(None)
             return
 
         ratio = self.devicePixelRatioF()
         scaled = pixmap.scaled(COVER_SIZE * ratio, Qt.KeepAspectRatio, Qt.SmoothTransformation)
         scaled.setDevicePixelRatio(ratio)
         self.cover.setPixmap(rounded(scaled, 8))
-        # Uma versão minúscula da capa, ampliada depois, vira um fundo desfocado
-        self.backdrop = pixmap.scaled(24, 36, Qt.KeepAspectRatioByExpanding, Qt.SmoothTransformation)
-        self._scale_backdrop()
+        self.set_backdrop(pixmap)
 
     def set_looking_up(self, busy: bool):
         self.lookup_button.setEnabled(not busy)
         self.lookup_button.setText("Buscando…" if busy else "Buscar online")
-
-    # ---------- fundo ----------
-
-    def _scale_backdrop(self):
-        if self.backdrop.isNull():
-            self.backdrop_scaled = QPixmap()
-        else:
-            size = QSize(self.width(), BACKDROP_HEIGHT)
-            self.backdrop_scaled = self.backdrop.scaled(size, Qt.KeepAspectRatioByExpanding, Qt.SmoothTransformation)
-        self.update()
-
-    def resizeEvent(self, event):
-        super().resizeEvent(event)
-        self._scale_backdrop()
-
-    def paintEvent(self, event):
-        painter = QPainter(self)
-        painter.fillRect(self.rect(), QColor(theme.BACKGROUND))
-        if self.backdrop_scaled.isNull():
-            return
-        area = QRect(0, 0, self.width(), BACKDROP_HEIGHT)
-        source = QRect(
-            (self.backdrop_scaled.width() - area.width()) // 2,
-            (self.backdrop_scaled.height() - area.height()) // 3,
-            area.width(),
-            area.height(),
-        )
-        painter.setOpacity(0.35)
-        painter.drawPixmap(area, self.backdrop_scaled, source)
-        painter.setOpacity(1)
-        fade = QLinearGradient(0, 0, 0, BACKDROP_HEIGHT)
-        fade.setColorAt(0, QColor(0, 0, 0, 0))
-        fade.setColorAt(1, QColor(theme.BACKGROUND))
-        painter.fillRect(area, fade)

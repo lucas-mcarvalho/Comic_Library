@@ -1,28 +1,26 @@
-"""Janela principal: biblioteca com as capas das HQs encontradas."""
+"""Janela principal: biblioteca com as capas das HQs encontradas e a área Explorar mangás."""
 
 import os
 import threading
 from dataclasses import dataclass
 from pathlib import Path
 
-from PySide6.QtCore import QObject, QRect, QRunnable, QSettings, QSize, QStandardPaths, Qt, QThreadPool, Signal
-from PySide6.QtGui import QColor, QFont, QPainter, QPainterPath, QPen, QPixmap
+from PySide6.QtCore import QObject, QRunnable, QSettings, QStandardPaths, Qt, QThreadPool, Signal
+from PySide6.QtGui import QKeySequence, QShortcut
 from PySide6.QtWidgets import (
     QApplication,
+    QButtonGroup,
     QDialog,
     QFileDialog,
+    QHBoxLayout,
     QLabel,
     QLineEdit,
-    QListView,
-    QListWidget,
     QListWidgetItem,
     QMainWindow,
     QMessageBox,
     QPushButton,
     QSizePolicy,
     QStackedWidget,
-    QStyle,
-    QStyledItemDelegate,
     QToolBar,
     QVBoxLayout,
     QWidget,
@@ -30,21 +28,18 @@ from PySide6.QtWidgets import (
 
 from app.database.database import ComicRecord, Library
 from app.library import online
-from app.library.metadata import Metadata
+from app.library.metadata import Metadata, fill_missing
 from app.library.scanner import Comic, scan_folder
 from app.reader.document import read_details
-from app.ui import theme
+from app.ui.cards import BADGE_ROLE, LEFT_BADGE_ROLE, PROGRESS_ROLE, card_cover, cover_grid
 from app.ui.details_page import DetailsPage, describe_progress
+from app.ui.explore import ExploreView
 from app.ui.metadata_dialog import MetadataDialog
 from app.ui.reader_window import ReaderWindow
 from app.ui.settings_dialog import SettingsDialog
 
-COVER_SIZE = QSize(160, 240)
 # Largura com que a capa é guardada no banco: nítida no cartão e na tela de detalhes
 STORED_COVER_WIDTH = 400
-CARD_PADDING = 10
-TITLE_LINES = 2
-PROGRESS_ROLE = Qt.UserRole + 1
 # Segundos de pausa entre uma HQ e outra no "Buscar descrições"
 LOOKUP_DELAY = 2.0
 
@@ -127,91 +122,6 @@ class LookupWorker(QRunnable):
         self.signals.finished.emit()
 
 
-class ComicCardDelegate(QStyledItemDelegate):
-    """Desenha cada HQ como um cartão: capa arredondada, formato e título."""
-
-    def sizeHint(self, option, index):
-        title_height = option.fontMetrics.lineSpacing() * TITLE_LINES
-        return QSize(
-            COVER_SIZE.width() + CARD_PADDING * 2,
-            COVER_SIZE.height() + title_height + CARD_PADDING * 3,
-        )
-
-    def paint(self, painter: QPainter, option, index):
-        painter.save()
-        painter.setRenderHint(QPainter.Antialiasing)
-        painter.setRenderHint(QPainter.SmoothPixmapTransform)
-
-        card = option.rect.adjusted(4, 4, -4, -4)
-        selected = bool(option.state & QStyle.State_Selected)
-        hovered = bool(option.state & QStyle.State_MouseOver)
-        if selected or hovered:
-            painter.setPen(Qt.NoPen)
-            painter.setBrush(QColor(theme.SURFACE_HOVER))
-            painter.drawRoundedRect(card, 10, 10)
-
-        cover = QRect(
-            card.center().x() - COVER_SIZE.width() // 2,
-            card.top() + CARD_PADDING - 4,
-            COVER_SIZE.width(),
-            COVER_SIZE.height(),
-        )
-        clip = QPainterPath()
-        clip.addRoundedRect(cover, 6, 6)
-        painter.setClipPath(clip)
-
-        comic: Comic = index.data(Qt.UserRole)
-        pixmap = index.data(Qt.DecorationRole)
-        if isinstance(pixmap, QPixmap) and not pixmap.isNull():
-            painter.drawPixmap(cover, pixmap)
-        else:
-            painter.fillRect(cover, QColor(theme.SURFACE))
-            painter.setPen(QColor(theme.TEXT_MUTED))
-            painter.drawText(cover, Qt.AlignCenter, "Carregando…")
-        progress = index.data(PROGRESS_ROLE) or 0.0
-        if progress > 0:
-            bar = QRect(cover.left(), cover.bottom() - 4, cover.width(), 5)
-            painter.fillRect(bar, QColor(0, 0, 0, 170))
-            painter.fillRect(bar.adjusted(0, 0, -round(bar.width() * (1 - progress)), 0), QColor(theme.ACCENT))
-        painter.setClipping(False)
-
-        if selected:
-            painter.setPen(QPen(QColor(theme.ACCENT), 2))
-            painter.setBrush(Qt.NoBrush)
-            painter.drawRoundedRect(cover.adjusted(1, 1, -1, -1), 6, 6)
-
-        self._paint_badge(painter, cover, comic.path.suffix[1:].upper())
-        if progress >= 1:
-            self._paint_badge(painter, cover, "LIDA", left=True)
-
-        title = QRect(
-            cover.left(),
-            cover.bottom() + 8,
-            cover.width(),
-            option.fontMetrics.lineSpacing() * TITLE_LINES,
-        )
-        painter.setPen(QColor(theme.TEXT))
-        painter.setFont(option.font)
-        painter.drawText(title, Qt.AlignHCenter | Qt.AlignTop | Qt.TextWordWrap, comic.title)
-        painter.restore()
-
-    def _paint_badge(self, painter: QPainter, cover: QRect, label: str, left: bool = False):
-        painter.save()
-        font = QFont(painter.font())
-        font.setPointSizeF(font.pointSizeF() * 0.75)
-        font.setBold(True)
-        painter.setFont(font)
-        width = painter.fontMetrics().horizontalAdvance(label) + 10
-        x = cover.left() + 6 if left else cover.right() - width - 6
-        badge = QRect(x, cover.top() + 6, width, painter.fontMetrics().height() + 4)
-        painter.setPen(Qt.NoPen)
-        painter.setBrush(QColor(0, 0, 0, 170))
-        painter.drawRoundedRect(badge, 4, 4)
-        painter.setPen(QColor("white"))
-        painter.drawText(badge, Qt.AlignCenter, label)
-        painter.restore()
-
-
 class MainWindow(QMainWindow):
     def __init__(self):
         super().__init__()
@@ -232,18 +142,11 @@ class MainWindow(QMainWindow):
         self.lookup_single = False
         self.lookup_errors: list[str] = []
         self.lookup_found_count = 0
+        self.library_actions = []  # botões da barra que só fazem sentido na biblioteca
 
         self._build_toolbar()
 
-        self.comic_list = QListWidget()
-        self.comic_list.setViewMode(QListView.IconMode)
-        self.comic_list.setResizeMode(QListView.Adjust)
-        self.comic_list.setMovement(QListView.Static)
-        self.comic_list.setUniformItemSizes(True)
-        self.comic_list.setSpacing(6)
-        self.comic_list.setMouseTracking(True)
-        self.comic_list.setVerticalScrollMode(QListView.ScrollPerPixel)
-        self.comic_list.setItemDelegate(ComicCardDelegate(self.comic_list))
+        self.comic_list = cover_grid()
         self.comic_list.itemClicked.connect(lambda item: self.show_details(item.data(Qt.UserRole)))
         self.comic_list.itemActivated.connect(lambda item: self.show_details(item.data(Qt.UserRole)))
 
@@ -259,6 +162,10 @@ class MainWindow(QMainWindow):
         self.stack.addWidget(self.empty_page)
         self.stack.addWidget(self.comic_list)
         self.stack.addWidget(self.details)
+        self.explore = ExploreView(self.library)
+        self.explore.explore_requested.connect(lambda: self.show_section("explore"))
+        self.stack.addWidget(self.explore)
+        self.library_widget = self.empty_page  # tela da biblioteca para onde voltar ao sair do Explorar
         self.setCentralWidget(self.stack)
 
         self.statusBar().showMessage("Selecione uma pasta com HQs (PDF, CBR, CBZ).")
@@ -277,15 +184,36 @@ class MainWindow(QMainWindow):
         title.setStyleSheet("font-size: 16px; font-weight: 700; padding: 0 8px;")
         toolbar.addWidget(title)
 
+        sections = QWidget()
+        sections_layout = QHBoxLayout(sections)
+        sections_layout.setContentsMargins(8, 0, 8, 0)
+        sections_layout.setSpacing(0)
+        self.section_buttons: dict[str, QPushButton] = {}
+        group = QButtonGroup(self)
+        names = {"library": "Biblioteca", "explore": "Explorar mangás", "my_list": "Minha lista"}
+        for number, (key, name) in enumerate(names.items(), start=1):
+            button = QPushButton(name)
+            button.setObjectName("segment")
+            button.setProperty("position", {1: "left", len(names): "right"}.get(number, "middle"))
+            button.setCheckable(True)
+            button.setToolTip(f"{name} (Ctrl+{number})")
+            button.clicked.connect(lambda checked=False, key=key: self.show_section(key))
+            group.addButton(button)
+            sections_layout.addWidget(button)
+            self.section_buttons[key] = button
+            QShortcut(QKeySequence(f"Ctrl+{number}"), self, lambda key=key: self.show_section(key))
+        self.section_buttons["library"].setChecked(True)
+        toolbar.addWidget(sections)
+
         open_button = QPushButton("Abrir pasta")
         open_button.setObjectName("primary")
         open_button.clicked.connect(self.select_folder)
-        toolbar.addWidget(open_button)
+        self.library_actions.append(toolbar.addWidget(open_button))
 
         self.lookup_all_button = QPushButton("Buscar descrições")
         self.lookup_all_button.setToolTip("Busca online a descrição e a capa das HQs que ainda não têm descrição")
         self.lookup_all_button.clicked.connect(self.toggle_lookup_all)
-        toolbar.addWidget(self.lookup_all_button)
+        self.library_actions.append(toolbar.addWidget(self.lookup_all_button))
 
         settings_button = QPushButton("Configurações")
         settings_button.setToolTip("Login do Grand Comics Database e chave do ComicVine")
@@ -301,7 +229,7 @@ class MainWindow(QMainWindow):
         self.search.setClearButtonEnabled(True)
         self.search.setFixedWidth(260)
         self.search.textChanged.connect(self.filter_comics)
-        toolbar.addWidget(self.search)
+        self.library_actions.append(toolbar.addWidget(self.search))
 
     def _build_empty_page(self) -> QWidget:
         page = QWidget()
@@ -324,6 +252,25 @@ class MainWindow(QMainWindow):
         layout.addWidget(self.empty_subtitle)
         layout.addWidget(button, alignment=Qt.AlignCenter)
         return page
+
+    # ---------- seções ----------
+
+    def show_section(self, section: str):
+        """Troca entre a biblioteca, o Explorar mangás e a Minha lista."""
+        self.section_buttons[section].setChecked(True)
+        for action in self.library_actions:
+            action.setVisible(section == "library")
+        if section == "library":
+            self.stack.setCurrentWidget(self.library_widget)
+            self.stack.currentWidget().setFocus()
+            return
+        if self.stack.currentWidget() is not self.explore:
+            self.library_widget = self.stack.currentWidget()
+        if section == "explore":
+            self.explore.show_search()
+        else:
+            self.explore.show_my_list()
+        self.stack.setCurrentWidget(self.explore)
 
     # ---------- biblioteca ----------
 
@@ -358,6 +305,7 @@ class MainWindow(QMainWindow):
         for comic in comics:
             item = QListWidgetItem(comic.title)
             item.setData(Qt.UserRole, comic)
+            item.setData(BADGE_ROLE, comic.path.suffix[1:].upper())
             self.comic_list.addItem(item)
             self.items[comic.path] = item
 
@@ -385,21 +333,11 @@ class MainWindow(QMainWindow):
 
     def _refresh_item(self, item: QListWidgetItem, record: ComicRecord):
         item.setData(PROGRESS_ROLE, record.progress)
+        item.setData(LEFT_BADGE_ROLE, "LIDA" if record.progress >= 1 else None)
         comic: Comic = item.data(Qt.UserRole)
         item.setToolTip(f"{comic.path}\n{describe_progress(record)}")
         if record.display_cover is not None:
-            item.setData(Qt.DecorationRole, self._card_cover(record.display_cover))
-
-    def _card_cover(self, data: bytes) -> QPixmap:
-        source = QPixmap()
-        source.loadFromData(data)
-        ratio = self.devicePixelRatioF()
-        target = COVER_SIZE * ratio
-        # Preenche o cartão todo, cortando as sobras e mantendo o topo da capa
-        scaled = source.scaled(target, Qt.KeepAspectRatioByExpanding, Qt.SmoothTransformation)
-        cover = scaled.copy((scaled.width() - target.width()) // 2, 0, target.width(), target.height())
-        cover.setDevicePixelRatio(ratio)
-        return cover
+            item.setData(Qt.DecorationRole, card_cover(record.display_cover, self.devicePixelRatioF()))
 
     def _reload_record(self, path: Path):
         record = self.library.get(path)
@@ -474,8 +412,10 @@ class MainWindow(QMainWindow):
         start_page = 0 if from_start or record is None or record.finished else record.last_page
 
         QApplication.setOverrideCursor(Qt.WaitCursor)
+        right_to_left = bool(record and record.right_to_left)
+        double_page = bool(record and record.double_page)
         try:
-            reader = ReaderWindow(comic, start_page)
+            reader = ReaderWindow(comic, start_page, right_to_left, double_page)
         except Exception as error:
             QMessageBox.warning(self, "Erro ao abrir", f"Não foi possível abrir {comic.title}:\n{error}")
             return
@@ -486,11 +426,16 @@ class MainWindow(QMainWindow):
             self.reader.close()
         self.reader = reader
         self.reader.page_changed.connect(self.save_progress)
-        self.save_progress(comic, reader.page_index, reader.document.page_count)
+        self.reader.reading_mode_changed.connect(self.save_reading_mode)
+        self.save_progress(comic, reader.visible_pages[-1], reader.document.page_count)
         self.reader.show()
 
     def save_progress(self, comic: Comic, page: int, page_count: int):
         self.library.save_progress(comic.path, page, page_count)
+        self._reload_record(comic.path)
+
+    def save_reading_mode(self, comic: Comic, right_to_left: bool, double_page: bool):
+        self.library.save_reading_mode(comic.path, right_to_left, double_page)
         self._reload_record(comic.path)
 
     # ---------- busca online ----------
@@ -588,11 +533,7 @@ class MainWindow(QMainWindow):
                     "Confira a série, o número e o ano em “Editar” e tente de novo.",
                 )
         else:
-            # Campos que a fonte online não trouxe mantêm o que já existia
-            found, old = result.metadata, record.metadata
-            found.writer = found.writer or old.writer
-            found.publisher = found.publisher or old.publisher
-            found.summary = found.summary or old.summary
+            found = fill_missing(result.metadata, record.metadata)
             self.library.save_online(path, found, result.source, result.source_url, result.cover)
             self.lookup_found_count += 1
         self._reload_record(path)
@@ -624,6 +565,7 @@ class MainWindow(QMainWindow):
 
     def closeEvent(self, event):
         # Descarta as capas na fila e espera as tarefas que já estão rodando
+        self.explore.shutdown()
         self.stop_lookup()
         self.thread_pool.clear()
         self.thread_pool.waitForDone()

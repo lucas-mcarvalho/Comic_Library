@@ -1,0 +1,61 @@
+{
+  "result": "ok",
+  "response": "collection",
+  "data": [
+    {
+      "id": "a1c7c817-4e59-43b7-9365-09675a149a6f",
+      "type": "manga",
+      "attributes": {
+        "title": {"en": "One Piece"},
+        "altTitles": [{"ja": "ワンピース"}, {"pt-br": "One Piece"}, {"ja-ro": "Wan Pīsu"}],
+        "description": {
+          "en": "Gol D. Roger was known as the **Pirate King**.",
+          "pt-br": "Gol D. Roger era conhecido como o **Rei dos Piratas**.\r\n\r\nVeja também [a Wiki](https://onepiece.fandom.com).\r\n\r\n---\r\n**Links:**\r\n- [Site oficial](https://one-piece.com)"
+        },
+        "links": {
+          "al": "30013",
+          "mal": "13",
+          "engtl": "https://mangaplus.shueisha.co.jp/titles/100020",
+          "raw": "https://shonenjumpplus.com/episode/10833497643049553376",
+          "bw": "series/12345",
+          "amz": "https://www.amazon.co.jp/dp/4088725093",
+          "mu": "pb8uwds"
+        },
+        "originalLanguage": "ja",
+        "publicationDemographic": "shounen",
+        "status": "ongoing",
+        "year": 1997,
+        "contentRating": "safe",
+        "tags": [
+          {"id": "391b0423-d847-456f-aff0-8b0cfc03066b", "type": "tag", "attributes": {"name": {"en": "Action"}, "group": "genre"}},
+          {"id": "87cc87cd-a395-47af-b27a-93258283bbc6", "type": "tag", "attributes": {"name": {"en": "Adventure"}, "group": "genre"}}
+        ],
+        "availableTranslatedLanguages": ["pt-br", "en", null]
+      },
+      "relationships": [
+        {"id": "a1", "type": "author", "attributes": {"name": "Oda Eiichiro"}},
+        {"id": "a2", "type": "artist", "attributes": {"name": "Oda Eiichiro"}},
+        {"id": "c1", "type": "cover_art", "attributes": {"fileName": "capa.jpg"}}
+      ]
+    },
+    {
+      "id": "b2",
+      "type": "manga",
+      "attributes": {
+        "title": {"ja-ro": "Shingeki no Kyojin"},
+        "altTitles": [],
+        "description": {},
+        "links": null,
+        "status": "completed",
+        "year": null,
+        "contentRating": "suggestive",
+        "tags": [],
+        "availableTranslatedLanguages": []
+      },
+      "relationships": []
+    }
+  ],
+  "limit": 24,
+  "offset": 0,
+  "total": 2
+}

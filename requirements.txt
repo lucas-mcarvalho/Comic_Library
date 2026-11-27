@@ -2,3 +2,5 @@ PySide6
 PyMuPDF
 Pillow
 libarchive-c
+fastapi
+uvicorn

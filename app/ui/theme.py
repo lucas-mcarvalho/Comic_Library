@@ -3,6 +3,8 @@
 from PySide6.QtGui import QColor, QPalette
 from PySide6.QtWidgets import QApplication
 
+from app.explore.cache import default_cache_dir
+
 BACKGROUND = "#121418"
 SURFACE = "#1b1e24"
 SURFACE_HOVER = "#262a32"
@@ -82,7 +84,27 @@ QPushButton#flat:hover {{ color: {TEXT}; }}
 QPushButton#segment {{ border-radius: 0; padding: 5px 12px; font-size: 12px; }}
 QPushButton#segment[position="left"] {{ border-top-left-radius: 6px; border-bottom-left-radius: 6px; }}
 QPushButton#segment[position="right"] {{ border-top-right-radius: 6px; border-bottom-right-radius: 6px; border-left: none; }}
+QPushButton#segment[position="middle"] {{ border-left: none; }}
 QPushButton#segment:checked {{ background: {ACCENT}; color: white; border-color: {ACCENT}; }}
+
+QComboBox {{
+    color: {TEXT};
+    background: {SURFACE_HOVER};
+    border: 1px solid {BORDER};
+    border-radius: 6px;
+    padding: 6px 10px;
+}}
+QComboBox:hover {{ border-color: {TEXT_MUTED}; }}
+QComboBox::drop-down {{ border: none; background: transparent; width: 24px; }}
+QComboBox QAbstractItemView {{
+    color: {TEXT};
+    background: {SURFACE};
+    border: 1px solid {BORDER};
+    selection-background-color: {ACCENT};
+}}
+QCheckBox {{ color: {TEXT}; spacing: 6px; }}
+QListWidget#tagList {{ background: {BACKGROUND}; border: 1px solid {BORDER}; border-radius: 6px; }}
+QLabel#chapterRow {{ color: {TEXT}; padding: 8px 0; border-bottom: 1px solid {BORDER}; }}
 
 QProgressBar {{ background: {BORDER}; border: none; border-radius: 2px; max-height: 4px; }}
 QProgressBar::chunk {{ background: {ACCENT}; border-radius: 2px; }}
@@ -99,6 +121,9 @@ QScrollBar::add-page, QScrollBar::sub-page {{ background: none; }}
 
 QSlider::groove:horizontal {{ height: 4px; background: {BORDER}; border-radius: 2px; }}
 QSlider::sub-page:horizontal {{ background: {ACCENT}; border-radius: 2px; }}
+/* Leitura da direita para a esquerda: a parte lida fica à direita do marcador */
+QSlider#rightToLeft::sub-page:horizontal {{ background: {BORDER}; }}
+QSlider#rightToLeft::add-page:horizontal {{ background: {ACCENT}; border-radius: 2px; }}
 QSlider::handle:horizontal {{
     background: {TEXT};
     width: 14px;
@@ -110,6 +135,23 @@ QSlider::handle:horizontal {{
 QToolTip {{ color: {TEXT}; background: {SURFACE}; border: 1px solid {BORDER}; padding: 4px; }}
 QMessageBox {{ background: {SURFACE}; }}
 """
+
+
+# A folha de estilo só aceita a seta da caixa de seleção como arquivo; ele é gravado no cache
+ARROW_SVG = f"""<svg xmlns="http://www.w3.org/2000/svg" width="10" height="6" viewBox="0 0 10 6">
+<path d="M1 1l4 4 4-4" fill="none" stroke="{TEXT_MUTED}" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+</svg>"""
+
+
+def _arrow_style() -> str:
+    path = default_cache_dir() / "ui" / "arrow-down.svg"
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        if not path.exists() or path.read_text() != ARROW_SVG:
+            path.write_text(ARROW_SVG)
+    except OSError:
+        return ""
+    return f'QComboBox::down-arrow {{ image: url("{path.as_posix()}"); width: 10px; height: 6px; }}'
 
 
 def apply_dark_theme(app: QApplication):
@@ -137,4 +179,4 @@ def apply_dark_theme(app: QApplication):
         palette.setColor(QPalette.Disabled, role, QColor(TEXT_MUTED))
 
     app.setPalette(palette)
-    app.setStyleSheet(STYLESHEET)
+    app.setStyleSheet(STYLESHEET + _arrow_style())

@@ -1,7 +1,9 @@
-"""Persistência da biblioteca em SQLite: capas, metadados e progresso de leitura.
+"""Persistência em SQLite: capas, metadados e progresso das HQs, e a "Minha lista" de mangás.
 
-Usado só pela thread da interface; o trabalho pesado (renderizar capas, buscar online)
-acontece em outras threads, que devolvem o resultado para ser gravado aqui.
+No app desktop é usado só pela thread da interface; o trabalho pesado (renderizar capas,
+buscar online) acontece em outras threads, que devolvem o resultado para ser gravado aqui.
+O servidor abre com `threaded=True` e serializa o acesso com um lock.
+O app e o servidor podem usar o mesmo arquivo ao mesmo tempo (modo WAL).
 """
 
 import sqlite3
@@ -12,7 +14,7 @@ from pathlib import Path
 from app.library.metadata import Metadata
 from app.library.scanner import Comic
 
-SCHEMA_VERSION = 2
+SCHEMA_VERSION = 3
 
 SCHEMA_V1 = """
 CREATE TABLE IF NOT EXISTS comics (
@@ -42,6 +44,29 @@ ALTER TABLE comics ADD COLUMN source_url TEXT NOT NULL DEFAULT '';
 ALTER TABLE comics ADD COLUMN looked_up_at REAL;
 """
 
+# Versão 3: modo de leitura de cada HQ e a "Minha lista" do Explorar mangás
+SCHEMA_V3 = """
+ALTER TABLE comics ADD COLUMN right_to_left INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE comics ADD COLUMN double_page INTEGER NOT NULL DEFAULT 0;
+CREATE TABLE IF NOT EXISTS manga_list (
+    manga_id      TEXT PRIMARY KEY,  -- id do mangá no MangaDex
+    title         TEXT NOT NULL,
+    cover_url     TEXT NOT NULL DEFAULT '',
+    status        TEXT NOT NULL CHECK (status IN ('reading', 'plan', 'completed', 'dropped')),
+    last_chapter  TEXT NOT NULL DEFAULT '',  -- anotado à mão: "12", "10.5"…
+    added_at      REAL NOT NULL,
+    updated_at    REAL NOT NULL
+);
+"""
+
+# Situações da "Minha lista", na ordem em que aparecem na tela
+LIST_STATUSES = {
+    "reading": "Lendo",
+    "plan": "Quero ler",
+    "completed": "Concluído",
+    "dropped": "Abandonado",
+}
+
 # Mesma ordem dos campos de Metadata, para usar astuple() nas consultas
 METADATA_FIELDS = tuple(field.name for field in fields(Metadata))
 
@@ -59,6 +84,8 @@ class ComicRecord:
     use_online_cover: bool
     source_url: str
     looked_up_at: float | None
+    right_to_left: bool = False
+    double_page: bool = False
 
     @property
     def needs_scan(self) -> bool:
@@ -84,14 +111,30 @@ class ComicRecord:
         return min(1.0, (self.last_page + 1) / self.page_count)
 
 
+@dataclass
+class MangaListEntry:
+    manga_id: str
+    title: str
+    cover_url: str
+    status: str  # uma das chaves de LIST_STATUSES
+    last_chapter: str
+    added_at: float
+    updated_at: float
+
+    @property
+    def status_name(self) -> str:
+        return LIST_STATUSES.get(self.status, self.status)
+
+
 class Library:
-    def __init__(self, db_path: str | Path):
+    def __init__(self, db_path: str | Path, threaded: bool = False):
         Path(db_path).parent.mkdir(parents=True, exist_ok=True)
-        self._db = sqlite3.connect(db_path)
+        # timeout: espera em vez de falhar se o app e o servidor gravarem ao mesmo tempo
+        self._db = sqlite3.connect(db_path, check_same_thread=not threaded, timeout=10)
         self._db.row_factory = sqlite3.Row
         self._db.execute("PRAGMA journal_mode = WAL")
         version = self._db.execute("PRAGMA user_version").fetchone()[0]
-        for number, script in enumerate((SCHEMA_V1, SCHEMA_V2), start=1):
+        for number, script in enumerate((SCHEMA_V1, SCHEMA_V2, SCHEMA_V3), start=1):
             if version < number:
                 self._db.executescript(f"BEGIN; {script} PRAGMA user_version = {number}; COMMIT;")
 
@@ -112,6 +155,8 @@ class Library:
             use_online_cover=bool(row["use_online_cover"]),
             source_url=row["source_url"],
             looked_up_at=row["looked_up_at"],
+            right_to_left=bool(row["right_to_left"]),
+            double_page=bool(row["double_page"]),
         )
 
     def get(self, path: Path) -> ComicRecord | None:
@@ -140,8 +185,11 @@ class Library:
                     (str(comic.path), comic.size_bytes, comic.modified),
                 )
 
+        return self.records([comic.path for comic in comics])
+
+    def records(self, paths: list[Path]) -> dict[Path, ComicRecord]:
         records = {}
-        paths = [str(comic.path) for comic in comics]
+        paths = [str(path) for path in paths]
         # Consulta em lotes para respeitar o limite de parâmetros do SQLite
         for start in range(0, len(paths), 500):
             batch = paths[start : start + 500]
@@ -202,3 +250,49 @@ class Library:
                 "UPDATE comics SET last_page = ?, page_count = ?, last_read_at = ? WHERE path = ?",
                 (page, page_count, time.time(), str(path)),
             )
+
+    def save_reading_mode(self, path: Path, right_to_left: bool, double_page: bool):
+        with self._db:
+            self._db.execute(
+                "UPDATE comics SET right_to_left = ?, double_page = ? WHERE path = ?",
+                (int(right_to_left), int(double_page), str(path)),
+            )
+
+    # ---------- Minha lista (Explorar mangás) ----------
+
+    def manga_list(self, status: str | None = None) -> list[MangaListEntry]:
+        """Mangás salvos, os alterados mais recentemente primeiro."""
+        query = "SELECT * FROM manga_list"
+        params = ()
+        if status:
+            query += " WHERE status = ?"
+            params = (status,)
+        rows = self._db.execute(query + " ORDER BY updated_at DESC", params)
+        return [MangaListEntry(**dict(row)) for row in rows]
+
+    def manga_entry(self, manga_id: str) -> MangaListEntry | None:
+        row = self._db.execute("SELECT * FROM manga_list WHERE manga_id = ?", (manga_id,)).fetchone()
+        return MangaListEntry(**dict(row)) if row else None
+
+    def save_manga_entry(self, manga_id: str, title: str, cover_url: str, status: str, last_chapter: str = ""):
+        if status not in LIST_STATUSES:
+            raise ValueError(f"situação inválida: {status}")
+        now = time.time()
+        with self._db:
+            self._db.execute(
+                """
+                INSERT INTO manga_list (manga_id, title, cover_url, status, last_chapter, added_at, updated_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?)
+                ON CONFLICT (manga_id) DO UPDATE SET
+                    title = excluded.title,
+                    cover_url = excluded.cover_url,
+                    status = excluded.status,
+                    last_chapter = excluded.last_chapter,
+                    updated_at = excluded.updated_at
+                """,
+                (manga_id, title, cover_url, status, last_chapter.strip(), now, now),
+            )
+
+    def remove_manga_entry(self, manga_id: str):
+        with self._db:
+            self._db.execute("DELETE FROM manga_list WHERE manga_id = ?", (manga_id,))

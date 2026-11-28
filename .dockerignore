@@ -7,3 +7,4 @@ comics/
 compose.yaml
 Dockerfile
 README.md
+tests/
